@@ -1,0 +1,20 @@
+{
+  "evaluation": {
+    "source": {},
+    "comparison_operator": "EQUAL",
+    "threshold": {},
+    "notification": {}
+  },
+  "schedule": {
+    "quartz_cron_schedule": "15 44 0 * * ?",
+    "timezone_id": "Europe/Brussels"
+  },
+  "query_lines": [
+    "SELECT ",
+    "    COUNT(*) AS alert_count",
+    "FROM datalakehouse_catalog.gold.fact_sales",
+    "WHERE TerritoryKey IS NULL ",
+    "   OR Revenue <= 0",
+    "   OR OrderDate > CURRENT_DATE(); -- Checks for impossible future dates"
+  ]
+}

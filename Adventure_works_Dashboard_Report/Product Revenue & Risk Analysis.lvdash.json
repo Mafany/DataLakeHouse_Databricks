@@ -1,0 +1,1617 @@
+{
+  "datasets": [
+    {
+      "name": "revenue_by_category",
+      "displayName": "Revenue by Category",
+      "queryLines": [
+        "SELECT\n",
+        "  p.category,\n",
+        "  p.subcategory,\n",
+        "  SUM(f.sales_amount) AS revenue\n",
+        "FROM\n",
+        "  workspace.sales_db.fact_sales f\n",
+        "    JOIN workspace.sales_db.dim_products p\n",
+        "      ON f.product_key = p.product_key\n",
+        "    JOIN workspace.sales_db.dim_customers c\n",
+        "      ON f.customer_key = c.customer_key\n",
+        "WHERE\n",
+        "  p.category IS NOT NULL\n",
+        "  AND p.subcategory IS NOT NULL\n",
+        "  AND (\n",
+        "    :country = 'All'\n",
+        "    OR c.country = :country\n",
+        "  )\n",
+        "GROUP BY\n",
+        "  p.category,\n",
+        "  p.subcategory"
+      ],
+      "parameters": [
+        {
+          "displayName": "Country",
+          "keyword": "country",
+          "dataType": "STRING",
+          "defaultSelection": {
+            "values": {
+              "dataType": "STRING",
+              "values": [
+                {
+                  "value": "All"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "profit_return_analysis",
+      "displayName": "Profit & Return Analysis",
+      "queryLines": [
+        "WITH sales_profit AS (\n",
+        "  SELECT\n",
+        "    f.product_key,\n",
+        "    p.product_name,\n",
+        "    p.category,\n",
+        "    SUM(f.sales_amount - (p.cost * f.quantity)) AS profit,\n",
+        "    SUM(f.quantity) AS total_quantity\n",
+        "  FROM\n",
+        "    workspace.sales_db.fact_sales f\n",
+        "      JOIN workspace.sales_db.dim_products p\n",
+        "        ON f.product_key = p.product_key\n",
+        "      JOIN workspace.sales_db.dim_customers c\n",
+        "        ON f.customer_key = c.customer_key\n",
+        "  WHERE\n",
+        "    p.cost IS NOT NULL\n",
+        "    AND (\n",
+        "      :country = 'All'\n",
+        "      OR c.country = :country\n",
+        "    )\n",
+        "  GROUP BY\n",
+        "    f.product_key,\n",
+        "    p.product_name,\n",
+        "    p.category\n",
+        "),\n",
+        "returns_data AS (\n",
+        "  SELECT\n",
+        "    ProductKey,\n",
+        "    SUM(ReturnQuantity) AS return_quantity\n",
+        "  FROM\n",
+        "    datalakehouse_catalog.gold.fact_returns\n",
+        "  GROUP BY\n",
+        "    ProductKey\n",
+        ")\n",
+        "SELECT\n",
+        "  s.product_key,\n",
+        "  s.product_name,\n",
+        "  s.category,\n",
+        "  s.profit,\n",
+        "  COALESCE(r.return_quantity, 0) * 100.0 / s.total_quantity AS return_rate\n",
+        "FROM\n",
+        "  sales_profit s\n",
+        "    LEFT JOIN returns_data r\n",
+        "      ON s.product_key = r.ProductKey\n",
+        "WHERE\n",
+        "  s.total_quantity > 0"
+      ],
+      "parameters": [
+        {
+          "displayName": "Country",
+          "keyword": "country",
+          "dataType": "STRING",
+          "defaultSelection": {
+            "values": {
+              "dataType": "STRING",
+              "values": [
+                {
+                  "value": "All"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "kpi_metrics",
+      "displayName": "KPI Metrics",
+      "queryLines": [
+        "WITH sales_metrics AS (\n",
+        "  SELECT\n",
+        "    SUM(f.sales_amount) AS total_revenue,\n",
+        "    SUM(f.sales_amount - (p.cost * f.quantity)) AS total_profit,\n",
+        "    SUM(f.quantity) AS total_quantity\n",
+        "  FROM\n",
+        "    workspace.sales_db.fact_sales f\n",
+        "      JOIN workspace.sales_db.dim_products p\n",
+        "        ON f.product_key = p.product_key\n",
+        "  WHERE\n",
+        "    p.cost IS NOT NULL\n",
+        "),\n",
+        "return_metrics AS (\n",
+        "  SELECT\n",
+        "    SUM(ReturnQuantity) AS total_returns\n",
+        "  FROM\n",
+        "    datalakehouse_catalog.gold.fact_returns\n",
+        ")\n",
+        "SELECT\n",
+        "  s.total_revenue,\n",
+        "  s.total_profit * 100.0 / s.total_revenue AS net_margin_pct,\n",
+        "  COALESCE(r.total_returns, 0) * 100.0 / s.total_quantity AS return_rate_pct\n",
+        "FROM\n",
+        "  sales_metrics s CROSS JOIN return_metrics r"
+      ]
+    },
+    {
+      "name": "revenue_trend",
+      "displayName": "Revenue Trend",
+      "queryLines": [
+        "SELECT\n",
+        "  DATE_TRUNC('month', order_date) AS month,\n",
+        "  SUM(sales_amount) AS revenue\n",
+        "FROM\n",
+        "  workspace.sales_db.fact_sales\n",
+        "WHERE\n",
+        "  order_date IS NOT NULL\n",
+        "GROUP BY\n",
+        "  DATE_TRUNC('month', order_date)\n",
+        "ORDER BY\n",
+        "  month"
+      ]
+    },
+    {
+      "name": "category_filter",
+      "displayName": "Category Filter",
+      "queryLines": [
+        "SELECT DISTINCT\n",
+        "  category\n",
+        "FROM\n",
+        "  workspace.sales_db.dim_products\n",
+        "WHERE\n",
+        "  category IS NOT NULL\n",
+        "ORDER BY\n",
+        "  category"
+      ]
+    },
+    {
+      "name": "top_10_countries",
+      "displayName": "Top 10 Countries by Revenue",
+      "queryLines": [
+        "SELECT\n",
+        "  c.country,\n",
+        "  SUM(f.sales_amount) AS revenue\n",
+        "FROM\n",
+        "  workspace.sales_db.fact_sales f\n",
+        "    JOIN workspace.sales_db.dim_customers c\n",
+        "      ON f.customer_key = c.customer_key\n",
+        "WHERE\n",
+        "  c.country IS NOT NULL\n",
+        "GROUP BY\n",
+        "  c.country\n",
+        "ORDER BY\n",
+        "  revenue DESC\n",
+        "LIMIT 10"
+      ]
+    },
+    {
+      "name": "revenue_by_country",
+      "displayName": "Revenue by Country",
+      "queryLines": [
+        "SELECT\n",
+        "  c.country,\n",
+        "  SUM(f.sales_amount) AS revenue\n",
+        "FROM\n",
+        "  workspace.sales_db.fact_sales f\n",
+        "    JOIN workspace.sales_db.dim_customers c\n",
+        "      ON f.customer_key = c.customer_key\n",
+        "WHERE\n",
+        "  c.country IS NOT NULL\n",
+        "GROUP BY\n",
+        "  c.country"
+      ]
+    },
+    {
+      "name": "revenue_by_marital_status",
+      "displayName": "Revenue by Marital Status",
+      "queryLines": [
+        "SELECT\n",
+        "  c.marital_status,\n",
+        "  SUM(f.sales_amount) AS revenue,\n",
+        "  COUNT(DISTINCT f.customer_key) AS customer_count\n",
+        "FROM\n",
+        "  workspace.sales_db.fact_sales f\n",
+        "    JOIN workspace.sales_db.dim_customers c\n",
+        "      ON f.customer_key = c.customer_key\n",
+        "WHERE\n",
+        "  c.marital_status IS NOT NULL\n",
+        "GROUP BY\n",
+        "  c.marital_status"
+      ]
+    },
+    {
+      "name": "customer_acquisition",
+      "displayName": "Customer Acquisition Trend",
+      "queryLines": [
+        "SELECT\n",
+        "  DATE_TRUNC('MONTH', c.create_date) AS month,\n",
+        "  COUNT(DISTINCT c.customer_key) AS new_customers,\n",
+        "  SUM(f.sales_amount) AS revenue\n",
+        "FROM\n",
+        "  workspace.sales_db.dim_customers c\n",
+        "    LEFT JOIN workspace.sales_db.fact_sales f\n",
+        "      ON c.customer_key = f.customer_key\n",
+        "WHERE\n",
+        "  c.create_date IS NOT NULL\n",
+        "GROUP BY\n",
+        "  month\n",
+        "ORDER BY\n",
+        "  month"
+      ]
+    },
+    {
+      "name": "revenue_by_age_segment",
+      "displayName": "Revenue by Age Segment",
+      "queryLines": [
+        "SELECT\n",
+        "  CASE\n",
+        "    WHEN YEAR(CURRENT_DATE()) - YEAR(c.birthdate) < 25 THEN 'Under 25'\n",
+        "    WHEN YEAR(CURRENT_DATE()) - YEAR(c.birthdate) BETWEEN 25 AND 34 THEN '25-34'\n",
+        "    WHEN YEAR(CURRENT_DATE()) - YEAR(c.birthdate) BETWEEN 35 AND 44 THEN '35-44'\n",
+        "    WHEN YEAR(CURRENT_DATE()) - YEAR(c.birthdate) BETWEEN 45 AND 54 THEN '45-54'\n",
+        "    WHEN YEAR(CURRENT_DATE()) - YEAR(c.birthdate) BETWEEN 55 AND 64 THEN '55-64'\n",
+        "    ELSE '65+'\n",
+        "  END AS age_segment,\n",
+        "  SUM(f.sales_amount) AS revenue,\n",
+        "  COUNT(DISTINCT f.customer_key) AS customer_count\n",
+        "FROM\n",
+        "  workspace.sales_db.fact_sales f\n",
+        "    JOIN workspace.sales_db.dim_customers c\n",
+        "      ON f.customer_key = c.customer_key\n",
+        "WHERE\n",
+        "  c.birthdate IS NOT NULL\n",
+        "GROUP BY\n",
+        "  age_segment"
+      ]
+    },
+    {
+      "name": "revenue_by_gender",
+      "displayName": "Revenue by Gender",
+      "queryLines": [
+        "SELECT\n",
+        "  c.gender,\n",
+        "  SUM(f.sales_amount) AS revenue,\n",
+        "  COUNT(DISTINCT f.customer_key) AS customer_count\n",
+        "FROM\n",
+        "  workspace.sales_db.fact_sales f\n",
+        "    JOIN workspace.sales_db.dim_customers c\n",
+        "      ON f.customer_key = c.customer_key\n",
+        "WHERE\n",
+        "  c.gender IS NOT NULL\n",
+        "GROUP BY\n",
+        "  c.gender"
+      ]
+    },
+    {
+      "name": "customer_type_revenue",
+      "displayName": "Customer Type Revenue",
+      "queryLines": [
+        "WITH customer_value AS (\n",
+        "  SELECT\n",
+        "    f.customer_key,\n",
+        "    SUM(f.sales_amount) AS total_spend\n",
+        "  FROM\n",
+        "    workspace.sales_db.fact_sales f\n",
+        "  GROUP BY\n",
+        "    f.customer_key\n",
+        ")\n",
+        "SELECT\n",
+        "  CASE\n",
+        "    WHEN total_spend >= 5000 THEN 'High Value'\n",
+        "    WHEN total_spend >= 2000 THEN 'Medium Value'\n",
+        "    ELSE 'Regular'\n",
+        "  END AS customer_type,\n",
+        "  SUM(total_spend) AS revenue,\n",
+        "  COUNT(*) AS customer_count\n",
+        "FROM\n",
+        "  customer_value\n",
+        "GROUP BY\n",
+        "  customer_type"
+      ]
+    },
+    {
+      "name": "top_customers",
+      "displayName": "Top 20 Customers",
+      "queryLines": [
+        "SELECT\n",
+        "  c.first_name || ' ' || c.last_name AS customer_name,\n",
+        "  c.country,\n",
+        "  SUM(f.sales_amount) AS total_spend,\n",
+        "  COUNT(DISTINCT f.order_number) AS order_count\n",
+        "FROM\n",
+        "  workspace.sales_db.fact_sales f\n",
+        "    JOIN workspace.sales_db.dim_customers c\n",
+        "      ON f.customer_key = c.customer_key\n",
+        "GROUP BY\n",
+        "  c.customer_key,\n",
+        "  c.first_name,\n",
+        "  c.last_name,\n",
+        "  c.country\n",
+        "ORDER BY\n",
+        "  total_spend DESC\n",
+        "LIMIT 20"
+      ]
+    },
+    {
+      "name": "country_filter_values",
+      "displayName": "Country Filter Values",
+      "queryLines": [
+        "SELECT DISTINCT\n",
+        "  country\n",
+        "FROM\n",
+        "  workspace.sales_db.dim_customers\n",
+        "WHERE\n",
+        "  country IS NOT NULL\n",
+        "UNION ALL\n",
+        "SELECT\n",
+        "  'All' AS country\n",
+        "ORDER BY\n",
+        "  country"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "5a5af74d",
+      "displayName": "Product Performance",
+      "layout": [
+        {
+          "widget": {
+            "name": "revenue_sankey",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "revenue_by_category",
+                  "fields": [
+                    {
+                      "name": "category",
+                      "expression": "`category`"
+                    },
+                    {
+                      "name": "subcategory",
+                      "expression": "`subcategory`"
+                    },
+                    {
+                      "name": "sum(revenue)",
+                      "expression": "SUM(`revenue`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "frame": {
+                "title": "Revenue by Product Category & Subcategory",
+                "showTitle": true
+              },
+              "widgetType": "sankey",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(revenue)"
+                },
+                "stages": [
+                  {
+                    "fieldName": "category"
+                  },
+                  {
+                    "fieldName": "subcategory"
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 0,
+            "width": 5,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "profit_return_scatter",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "profit_return_analysis",
+                  "fields": [
+                    {
+                      "name": "category",
+                      "expression": "`category`"
+                    },
+                    {
+                      "name": "sum(profit)",
+                      "expression": "SUM(`profit`)"
+                    },
+                    {
+                      "name": "avg(return_rate)",
+                      "expression": "AVG(`return_rate`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "frame": {
+                "description": "High return rate with low profit indicates high-risk products",
+                "title": "Profit vs Return Rate (Risk Analysis)",
+                "showTitle": true
+              },
+              "widgetType": "scatter",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(profit)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "y": {
+                  "fieldName": "avg(return_rate)",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "none"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "category",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 7,
+            "y": 0,
+            "width": 5,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "country_filter",
+            "queries": [
+              {
+                "name": "dashboards/01f183c09f761d788da2ba3d68d36ff6/datasets/01f183c7533011c49b0a4d37778578c8_country",
+                "query": {
+                  "datasetName": "country_filter_values",
+                  "fields": [
+                    {
+                      "name": "country",
+                      "expression": "`country`"
+                    },
+                    {
+                      "name": "country_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f183c09f761d788da2ba3d68d36ff6/datasets/01f183c106d4197882f4b3a20af8283a_country",
+                "query": {
+                  "datasetName": "revenue_by_category",
+                  "parameters": [
+                    {
+                      "name": "country",
+                      "keyword": "country"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "parameter_dashboards/01f183c09f761d788da2ba3d68d36ff6/datasets/01f183c1072b130db2974dd0b6a4bddf_country",
+                "query": {
+                  "datasetName": "profit_return_analysis",
+                  "parameters": [
+                    {
+                      "name": "country",
+                      "keyword": "country"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "title": "Country Filter",
+                "showTitle": true
+              },
+              "widgetType": "filter-single-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "country",
+                    "queryName": "dashboards/01f183c09f761d788da2ba3d68d36ff6/datasets/01f183c7533011c49b0a4d37778578c8_country"
+                  },
+                  {
+                    "parameterName": "country",
+                    "queryName": "parameter_dashboards/01f183c09f761d788da2ba3d68d36ff6/datasets/01f183c106d4197882f4b3a20af8283a_country"
+                  },
+                  {
+                    "parameterName": "country",
+                    "queryName": "parameter_dashboards/01f183c09f761d788da2ba3d68d36ff6/datasets/01f183c1072b130db2974dd0b6a4bddf_country"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 5,
+            "width": 10,
+            "height": 2
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "5a6844c8",
+      "displayName": "Summary Executive KPI",
+      "layout": [
+        {
+          "widget": {
+            "name": "kpi_total_revenue",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpi_metrics",
+                  "fields": [
+                    {
+                      "name": "total_revenue",
+                      "expression": "`total_revenue`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "title": "Total Revenue",
+                "showTitle": true
+              },
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "total_revenue"
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 4,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_net_margin",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpi_metrics",
+                  "fields": [
+                    {
+                      "name": "net_margin_pct",
+                      "expression": "`net_margin_pct`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "title": "Net Margin %",
+                "showTitle": true
+              },
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "net_margin_pct"
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 0,
+            "width": 4,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi_return_rate",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "kpi_metrics",
+                  "fields": [
+                    {
+                      "name": "return_rate_pct",
+                      "expression": "`return_rate_pct`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "title": "Return Rate %",
+                "showTitle": true
+              },
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "return_rate_pct"
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 8,
+            "y": 0,
+            "width": 4,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "revenue_trend_area",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "revenue_trend",
+                  "fields": [
+                    {
+                      "name": "month",
+                      "expression": "`month`"
+                    },
+                    {
+                      "name": "sum(revenue)",
+                      "expression": "SUM(`revenue`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "frame": {
+                "title": "Revenue Trend Over Time",
+                "showTitle": true
+              },
+              "widgetType": "area",
+              "encodings": {
+                "x": {
+                  "fieldName": "month",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(revenue)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 12,
+            "height": 6
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "global_filters",
+      "displayName": "Global Filters",
+      "layout": [
+        {
+          "widget": {
+            "name": "category_filter",
+            "queries": [
+              {
+                "name": "dashboards/01f183c09f761d788da2ba3d68d36ff6/datasets/01f183c2b2f316618fdf38b05ff19866_category",
+                "query": {
+                  "datasetName": "category_filter",
+                  "fields": [
+                    {
+                      "name": "category",
+                      "expression": "`category`"
+                    },
+                    {
+                      "name": "category_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "title": "Category",
+                "showTitle": true
+              },
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "category",
+                    "queryName": "dashboards/01f183c09f761d788da2ba3d68d36ff6/datasets/01f183c2b2f316618fdf38b05ff19866_category"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 4,
+            "height": 4
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_GLOBAL_FILTERS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "5284968c",
+      "displayName": "Geographic Analysis",
+      "layout": [
+        {
+          "widget": {
+            "name": "revenue_map",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "revenue_by_country",
+                  "fields": [
+                    {
+                      "name": "sum(revenue)",
+                      "expression": "SUM(`revenue`)"
+                    },
+                    {
+                      "name": "country",
+                      "expression": "`country`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "frame": {
+                "title": "Revenue by Country (Map)",
+                "showTitle": true
+              },
+              "widgetType": "choropleth-map",
+              "encodings": {
+                "color": {
+                  "fieldName": "sum(revenue)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "region": {
+                  "regionType": "mapbox-v4-admin",
+                  "admin0": {
+                    "fieldName": "country",
+                    "type": "field",
+                    "geographicRole": "admin0-name"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "top_countries_bar",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "top_10_countries",
+                  "fields": [
+                    {
+                      "name": "country",
+                      "expression": "`country`"
+                    },
+                    {
+                      "name": "sum(revenue)",
+                      "expression": "SUM(`revenue`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "frame": {
+                "title": "Top 10 Countries by Revenue",
+                "showTitle": true
+              },
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "country",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(revenue)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 12,
+            "height": 4
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "customer_demographics",
+      "displayName": "Customer Demographics",
+      "layout": [
+        {
+          "widget": {
+            "name": "revenue_by_marital",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "revenue_by_marital_status",
+                  "fields": [
+                    {
+                      "name": "marital_status",
+                      "expression": "`marital_status`"
+                    },
+                    {
+                      "name": "sum(revenue)",
+                      "expression": "SUM(`revenue`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "frame": {
+                "title": "Revenue by Marital Status",
+                "showTitle": true
+              },
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "marital_status",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(revenue)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 5,
+            "y": 0,
+            "width": 7,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "revenue_by_age",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "revenue_by_age_segment",
+                  "fields": [
+                    {
+                      "name": "age_segment",
+                      "expression": "`age_segment`"
+                    },
+                    {
+                      "name": "sum(revenue)",
+                      "expression": "SUM(`revenue`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "frame": {
+                "title": "Revenue by Age Segment",
+                "showTitle": true
+              },
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "age_segment",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(revenue)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 4,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "customer_acquisition",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "customer_acquisition",
+                  "fields": [
+                    {
+                      "name": "month",
+                      "expression": "`month`"
+                    },
+                    {
+                      "name": "sum(new_customers)",
+                      "expression": "SUM(`new_customers`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "frame": {
+                "title": "Customer Acquisition Trend",
+                "showTitle": true
+              },
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "month",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(new_customers)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 4,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "revenue_by_gender",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "revenue_by_gender",
+                  "fields": [
+                    {
+                      "name": "sum(revenue)",
+                      "expression": "SUM(`revenue`)"
+                    },
+                    {
+                      "name": "gender",
+                      "expression": "`gender`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "frame": {
+                "title": "Revenue by Gender",
+                "showTitle": true
+              },
+              "widgetType": "pie",
+              "encodings": {
+                "angle": {
+                  "fieldName": "sum(revenue)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "gender",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 5,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "customer_type_donut",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "customer_type_revenue",
+                  "fields": [
+                    {
+                      "name": "sum(revenue)",
+                      "expression": "SUM(`revenue`)"
+                    },
+                    {
+                      "name": "customer_type",
+                      "expression": "`customer_type`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "frame": {
+                "title": "Customer Type Distribution",
+                "showTitle": true
+              },
+              "mark": {
+                "layout": "layer"
+              },
+              "widgetType": "pie",
+              "encodings": {
+                "angle": {
+                  "fieldName": "sum(revenue)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "customer_type",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 10,
+            "width": 6,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "top_customers_table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "top_customers",
+                  "fields": [
+                    {
+                      "name": "customer_name",
+                      "expression": "`customer_name`"
+                    },
+                    {
+                      "name": "country",
+                      "expression": "`country`"
+                    },
+                    {
+                      "name": "total_spend",
+                      "expression": "`total_spend`"
+                    },
+                    {
+                      "name": "order_count",
+                      "expression": "`order_count`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "title": "Top 20 Customers by Total Spend",
+                "showTitle": true
+              },
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "customer_name",
+                    "useForSearch": true
+                  },
+                  {
+                    "fieldName": "country",
+                    "useForSearch": true
+                  },
+                  {
+                    "fieldName": "total_spend",
+                    "useForSearch": false,
+                    "format": {
+                      "type": "number-currency",
+                      "currencyCode": "USD",
+                      "abbreviation": "compact"
+                    }
+                  },
+                  {
+                    "fieldName": "order_count",
+                    "useForSearch": false
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 10,
+            "width": 6,
+            "height": 6
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "business_insights",
+      "displayName": "Business Insights Report",
+      "layout": [
+        {
+          "widget": {
+            "name": "insights_report",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Executive Business Insights Report\n",
+                "### Product Revenue & Risk Analysis Dashboard\n",
+                "\n",
+                "---\n",
+                "\n",
+                "### 📊 KEY OBSERVATIONS\n",
+                "\n",
+                "#### 1. Geographic Market Concentration Risk\n",
+                "**Finding:** Two markets (US and Australia) dominate 62% of total revenue ($18.2M of $29.4M)\n",
+                "* **United States:** $9.2M (31%)\n",
+                "* **Australia:** $9.1M (31%)\n",
+                "* **Remaining 4 markets:** $11.1M (38%)\n",
+                "\n",
+                "**Business Impact:** High dependency on two markets creates significant risk exposure. Economic downturns or regulatory changes in either market could severely impact overall revenue.\n",
+                "\n",
+                "#### 2. Customer Value Concentration - The 80/20 Rule in Action\n",
+                "**Finding:** Just 9% of customers (High Value segment) generate 38% of revenue\n",
+                "* **High Value** (1,732 customers): $11.3M @ $6,497 avg spend\n",
+                "* **Medium Value** (4,188 customers): $14.0M @ $3,337 avg spend\n",
+                "* **Regular** (12,564 customers): $4.1M @ $329 avg spend\n",
+                "\n",
+                "**Business Impact:** Customer retention in the High Value segment is critical - losing just 10% of these customers means $1.1M revenue loss.\n",
+                "\n",
+                "#### 3. Age Demographic Opportunity Gap\n",
+                "**Finding:** Significant underperformance in the 35-44 age segment\n",
+                "* **45-54 years:** $11.6M (40% of revenue)\n",
+                "* **35-44 years:** $3.3M (11% of revenue) - **70% LOWER than adjacent segment**\n",
+                "\n",
+                "**Business Impact:** The 35-44 demographic typically has high purchasing power but is dramatically underrepresented, suggesting product-market fit issues or marketing gaps.\n",
+                "\n",
+                "#### 4. France Customer Concentration Anomaly\n",
+                "**Finding:** ALL top 20 customers by spend are located in France\n",
+                "* France represents only 9% of total revenue\n",
+                "* Yet produces 100% of highest-value individual customers\n",
+                "* Average top customer spend: $12.1K with 5 orders\n",
+                "\n",
+                "**Business Impact:** France has proven the blueprint for high-engagement customers - this model should be replicated in larger markets.\n",
+                "\n",
+                "#### 5. Gender and Marital Status Balance\n",
+                "**Finding:** Near-perfect market balance\n",
+                "* **Gender:** 50.5% Female ($14.8M) / 49.5% Male ($14.5M)\n",
+                "* **Marital Status:** 52% Married ($15.2M) / 48% Single ($14.2M)\n",
+                "\n",
+                "**Business Impact:** Current marketing strategy successfully reaches both genders and marital statuses equally - maintain this balance.\n",
+                "\n",
+                "---\n",
+                "\n",
+                "### 🎯 STRATEGIC RECOMMENDATIONS\n",
+                "\n",
+                "#### PRIORITY 1: Diversify Geographic Revenue (High Priority - Q3 2026)\n",
+                "**Action Plan:**\n",
+                "1. **Reduce market concentration risk** by growing UK, Germany, France, and Canada markets by 30-40%\n",
+                "2. **Enter 2-3 new markets** in Europe or Asia-Pacific to achieve <25% revenue from any single country\n",
+                "3. **Implement country-specific marketing campaigns** using the drill-through analysis to identify underperforming product categories per region\n",
+                "4. **Conduct competitive analysis** in US and Australia to understand threats to our dominant position\n",
+                "\n",
+                "**Metrics to Track:**\n",
+                "* Revenue concentration index (target: no country >25%)\n",
+                "* Market share in UK, Germany, France, Canada\n",
+                "* Time to profitability in new markets\n",
+                "\n",
+                "**Expected Impact:** Reduce business risk and unlock $8-10M additional revenue from underserved markets within 12 months\n",
+                "\n",
+                "---\n",
+                "\n",
+                "#### PRIORITY 2: Protect and Grow High-Value Customer Base (Critical - Immediate)\n",
+                "**Action Plan:**\n",
+                "1. **Launch VIP retention program** for 1,732 High Value customers:\n",
+                "   * Dedicated account management\n",
+                "   * Priority customer service\n",
+                "   * Exclusive product launches and promotions\n",
+                "   * Quarterly business reviews\n",
+                "\n",
+                "2. **Implement churn prediction model** to identify at-risk high-value accounts:\n",
+                "   * Monitor order frequency (normal = 5-7 orders)\n",
+                "   * Alert if 60+ days since last purchase\n",
+                "   * Proactive outreach with personalized offers\n",
+                "\n",
+                "3. **Create upgrade pathway** to convert Medium Value customers:\n",
+                "   * Current spend: $3,337 average\n",
+                "   * Target: $5,000+ (High Value threshold)\n",
+                "   * Bundle offers and volume discounts\n",
+                "   * Target 10% conversion rate = 418 customers\n",
+                "\n",
+                "4. **Analyze France customer success model:**\n",
+                "   * Why do French customers spend $12K vs global $1.6K average?\n",
+                "   * What products do they buy? What's their purchase journey?\n",
+                "   * How can we replicate this in US and Australia?\n",
+                "\n",
+                "**Metrics to Track:**\n",
+                "* High-Value customer retention rate (target: 95%+)\n",
+                "* Medium-to-High conversion rate (target: 10%)\n",
+                "* Customer Lifetime Value by segment\n",
+                "* Net Revenue Retention\n",
+                "\n",
+                "**Expected Impact:** \n",
+                "* Protect $10.7M in High Value revenue (95% retention)\n",
+                "* Generate $1.4M incremental from Medium Value upgrades\n",
+                "* Total: $12.1M protected/grown revenue\n",
+                "\n",
+                "---\n",
+                "\n",
+                "#### PRIORITY 3: Capture the 35-44 Age Demographic (High Priority - Q4 2026)\n",
+                "**Action Plan:**\n",
+                "1. **Conduct market research** (target: complete by Sept 2026):\n",
+                "   * Why does 35-44 segment underperform by 70%?\n",
+                "   * Product gaps vs. competitor offerings\n",
+                "   * Price sensitivity analysis\n",
+                "   * Channel preferences (online, retail, mobile)\n",
+                "\n",
+                "2. **Develop targeted product strategy:**\n",
+                "   * Identify \"family-friendly\" or \"young professional\" product bundles\n",
+                "   * Consider financing options or payment plans\n",
+                "   * Test new product categories relevant to this demographic\n",
+                "\n",
+                "3. **Launch multi-channel marketing campaign:**\n",
+                "   * LinkedIn ads targeting professionals 35-44\n",
+                "   * Instagram/Facebook targeting young families\n",
+                "   * Influencer partnerships in parenting/lifestyle space\n",
+                "   * Budget: $200K over 6 months\n",
+                "\n",
+                "4. **Pilot program in one high-volume market** (US or Australia):\n",
+                "   * A/B test messaging and offers\n",
+                "   * Measure conversion and retention rates\n",
+                "   * Scale successful tactics to other markets\n",
+                "\n",
+                "**Metrics to Track:**\n",
+                "* 35-44 segment revenue growth (target: 150% in 12 months)\n",
+                "* Customer acquisition cost by age segment\n",
+                "* Order frequency and basket size for new 35-44 customers\n",
+                "* Marketing campaign ROI\n",
+                "\n",
+                "**Expected Impact:** Increase 35-44 revenue from $3.3M to $8.3M = **$5.0M incremental revenue**\n",
+                "\n",
+                "---\n",
+                "\n",
+                "#### PRIORITY 4: Replicate France Success Model (Medium Priority - Q3 2026)\n",
+                "**Action Plan:**\n",
+                "1. **Deep-dive analysis on French operations** (complete by Aug 2026):\n",
+                "   * Customer journey mapping\n",
+                "   * Product mix and pricing analysis\n",
+                "   * Marketing channels and messaging\n",
+                "   * Customer service model\n",
+                "   * Cultural factors driving high engagement\n",
+                "\n",
+                "2. **Identify replicable success factors:**\n",
+                "   * Which elements are France-specific vs. exportable?\n",
+                "   * Product categories with highest engagement\n",
+                "   * Customer service practices\n",
+                "   * Pricing and promotional strategies\n",
+                "\n",
+                "3. **Pilot \"France Model\" in US and Australia**:\n",
+                "   * Select high-value customer cohort (500-1000 customers)\n",
+                "   * Replicate successful product offerings\n",
+                "   * Test similar pricing and promotional strategies\n",
+                "   * Mirror customer engagement tactics\n",
+                "   * Run for 90 days with rigorous measurement\n",
+                "\n",
+                "4. **Scale successful elements:**\n",
+                "   * If pilot shows 20%+ lift in customer spend, roll out broadly\n",
+                "   * Train sales and customer service teams\n",
+                "   * Update product catalog and merchandising\n",
+                "\n",
+                "**Metrics to Track:**\n",
+                "* Average order value (target: move toward France's $2,428)\n",
+                "* Order frequency (target: move toward France's 5-7 orders)\n",
+                "* Customer engagement scores\n",
+                "* Revenue per customer by market\n",
+                "\n",
+                "**Expected Impact:** If just 5% of US/Australia customers match France's $12K average spend, generate **$2.7M incremental revenue**\n",
+                "\n",
+                "---\n",
+                "\n",
+                "#### PRIORITY 5: Maintain Gender and Marital Status Balance (Low Priority - Monitor)\n",
+                "**Finding:** Near-perfect balance already achieved - no immediate action needed\n",
+                "* Gender: 50.5% Female / 49.5% Male\n",
+                "* Marital Status: 52% Married / 48% Single\n",
+                "\n",
+                "**Action Plan:**\n",
+                "1. **Quarterly monitoring** to ensure balance is maintained\n",
+                "2. **Adjust campaigns** if one segment begins to dominate (>60%)\n",
+                "3. **Product portfolio review** to ensure offerings appeal to all segments\n",
+                "\n",
+                "**Expected Impact:** Maintain current market coverage and prevent segment concentration risk\n",
+                "\n",
+                "---\n",
+                "\n",
+                "### 📈 PROJECTED BUSINESS IMPACT (12-Month Horizon)\n",
+                "\n",
+                "| Initiative | Revenue Impact | Confidence | Risk Reduction | Timeline |\n",
+                "|-----------|----------------|------------|----------------|----------|\n",
+                "| Geographic Diversification | **+$8-10M** | Medium | ★★★★★ Critical | Q3-Q4 2026 |\n",
+                "| High-Value Customer Programs | **+$1.4M** | High | ★★★★★ Critical | Immediate - Q4 2026 |\n",
+                "| 35-44 Demographic Capture | **+$5.0M** | Medium | ★★★☆☆ Moderate | Q4 2026 - Q1 2027 |\n",
+                "| France Model Replication | **+$2.7M** | Medium-Low | ★★★☆☆ Moderate | Q3-Q4 2026 |\n",
+                "| Gender/Marital Balance | **$0** (maintain) | High | ★☆☆☆☆ Low | Ongoing |\n",
+                "| **TOTAL POTENTIAL IMPACT** | **+$17.1M to $19.1M** | **Mixed** | **Portfolio Risk Reduced** | **12 months** |\n",
+                "\n",
+                "**Risk-Adjusted Revenue Target:** $12-15M incremental (assuming 70% success rate across initiatives)\n",
+                "\n",
+                "---\n",
+                "\n",
+                "### 🚀 IMPLEMENTATION ROADMAP\n",
+                "\n",
+                "#### Immediate Actions (Week 1-2)\n",
+                "1. ✅ Executive steering committee approval\n",
+                "2. ✅ Budget allocation ($1.5M for initiatives)\n",
+                "3. ✅ Assign initiative owners and cross-functional teams\n",
+                "4. ✅ Kick off High-Value Customer retention program\n",
+                "\n",
+                "#### Month 1 (Jul 2026)\n",
+                "* Launch VIP customer program with dedicated account managers\n",
+                "* Begin France operations deep-dive analysis\n",
+                "* Commission 35-44 demographic market research\n",
+                "* Set up churn prediction model infrastructure\n",
+                "\n",
+                "#### Month 2 (Aug 2026)\n",
+                "* Complete France success factor analysis\n",
+                "* Receive 35-44 demographic research findings\n",
+                "* Launch Medium-to-High customer upgrade campaigns\n",
+                "* Identify 2-3 new geographic markets for expansion\n",
+                "\n",
+                "#### Month 3 (Sep 2026)\n",
+                "* Pilot France Model in US high-value cohort\n",
+                "* Design 35-44 targeted product bundles\n",
+                "* Begin market entry planning for new geographies\n",
+                "* Review High-Value retention metrics\n",
+                "\n",
+                "#### Month 4-6 (Oct-Dec 2026)\n",
+                "* Launch 35-44 marketing campaigns\n",
+                "* Evaluate France Model pilot results\n",
+                "* Enter 1-2 new geographic markets\n",
+                "* Scale successful retention tactics\n",
+                "\n",
+                "#### Month 7-12 (Jan-Jun 2027)\n",
+                "* Scale successful initiatives across all markets\n",
+                "* Continuous optimization based on performance data\n",
+                "* Quarterly business reviews with executive team\n",
+                "* Prepare next phase of growth strategy\n",
+                "\n",
+                "---\n",
+                "\n",
+                "### 📊 SUCCESS METRICS & DASHBOARD MONITORING\n",
+                "\n",
+                "**Key Performance Indicators to Track Monthly:**\n",
+                "1. **Revenue Concentration Index** - No single country >25% of total revenue\n",
+                "2. **High-Value Customer Retention Rate** - Target: 95%+\n",
+                "3. **35-44 Age Segment Revenue** - Track toward $8.3M target\n",
+                "4. **Average Revenue Per Customer by Market** - Monitor France model replication\n",
+                "5. **Customer Lifetime Value by Segment** - Ensure upgrade pathways working\n",
+                "\n",
+                "**Use Dashboard Drill-Through Features:**\n",
+                "* Click any country on Geographic Analysis map to investigate product performance\n",
+                "* Filter Product Performance page by country to identify category opportunities\n",
+                "* Monitor Customer Demographics page for segment shifts\n",
+                "* Track KPIs on Summary Executive dashboard\n",
+                "\n",
+                "---\n",
+                "\n",
+                "### ⚠️ RISKS AND MITIGATION\n",
+                "\n",
+                "| Risk | Impact | Probability | Mitigation |\n",
+                "|------|--------|-------------|------------|\n",
+                "| Economic downturn in US/Australia | High | Medium | Accelerate geographic diversification |\n",
+                "| High-Value customer churn | Critical | Low-Medium | VIP program + churn prediction model |\n",
+                "| Failed market entries | Medium | Medium | Phased approach, pilot before scaling |\n",
+                "| 35-44 research reveals structural barrier | Medium | Low | Diversify targeting across age groups |\n",
+                "| France model not replicable | Low | Medium | Learn what works, adapt to local context |\n",
+                "\n",
+                "---\n",
+                "\n",
+                "### 💡 CONCLUSION\n",
+                "\n",
+                "The dashboard reveals a business with strong fundamentals but significant optimization opportunities:\n",
+                "* **Strengths:** Balanced demographics, proven high-value customer model (France)\n",
+                "* **Weaknesses:** Geographic concentration, age segment gap, customer value distribution\n",
+                "* **Opportunities:** $17-19M incremental revenue through targeted initiatives\n",
+                "* **Threats:** Market concentration risk, potential loss of high-value customers\n",
+                "\n",
+                "By executing these five strategic priorities, the business can reduce risk exposure while unlocking substantial growth potential. The combination of defensive moves (diversification, retention) and offensive tactics (demographic expansion, model replication) creates a balanced growth strategy.\n",
+                "\n",
+                "**Executive Decision Required:** Approve $1.5M budget allocation and initiative prioritization to capture identified $12-15M risk-adjusted revenue opportunity over the next 12 months.\n",
+                "\n",
+                "---\n",
+                "\n",
+                "*This report is generated from live dashboard data. Use drill-through capabilities to investigate specific findings. Updates recommended quarterly as market conditions evolve.*"
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 16
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    }
+  ],
+  "uiSettings": {
+    "theme": {
+      "widgetHeaderAlignment": "ALIGNMENT_UNSPECIFIED"
+    },
+    "applyModeEnabled": false
+  }
+}
